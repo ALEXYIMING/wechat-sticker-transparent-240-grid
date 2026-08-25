@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This skill creates a text-free 3×3 WeChat sticker master sheet from one food reference image, restores true transparency, splits it into nine safe individual stickers, and validates the resulting 240×240 and 500×500 RGBA PNGs.
+This skill creates a text-free 3×3 WeChat sticker master sheet from one reference image. Every generated static master defaults to an RGB chroma-green screen (`#00FF00`); the workflow removes edge-connected green by default, or explicitly removes enclosed green pockets when the prompt forbids green foreground elements, then restores true transparency, splits the sheet into nine safe individual stickers, and validates the resulting 240×240 and 500×500 RGBA PNGs.
 
 It also supports an existing-MP4 route: when the user supplies MP4 files and explicitly asks for WeChat GIF conversion, treat those files as the animation source. Crop and process the frames, remove only edge-connected flat backgrounds, and encode transparent GIFs. Do not generate a video, upload the MP4, or call a paid video API in this route.
 
@@ -13,6 +13,7 @@ It also supports an existing-MP4 route: when the user supplies MP4 files and exp
 - If the user supplies an existing MP4 and asks for GIF conversion, follow the existing-MP4 workflow below. A clear conversion request is sufficient authorization for local processing; merely attaching an MP4 for inspection is not.
 - If the user asks to create animation from static PNGs, use the separate AI-video gate. Never infer paid video authorization from an earlier static confirmation.
 - Keep `/Users/alex.feng/微信表情包/.codex/skills/wechat-sticker-transparent-240/` unchanged; this grid skill owns its own scripts and references.
+- Unless the user explicitly requests another background, every static image-generation prompt must require a flat RGB chroma-green screen (`#00FF00`) across the cells and the gaps. The green screen is an intermediate master background, not the final transparent sticker background.
 
 ## Static image workflow
 
@@ -26,7 +27,7 @@ Before calling the image generator, confirm or state:
 
 The final English image prompt must begin with the fixed prompt block in the Chinese `SKILL.md`, then add the actual nine reaction cues and the subject-specific constraints. Show the complete prompt and wait for explicit confirmation before calling `image_gen`. Submit one grid-sheet generation task at a time; if the master is invalid, stop and repair or regenerate rather than blindly splitting it.
 
-The master must be square and divisible by three. Use `scripts/extract_grid_sheet.py` to recover alpha from baked checkerboards, preserve white foreground details, shrink each cell proportionally, and keep a default 24px transparent safety margin. Use `#ff00ff` for keyed crops so green ingredients are not deleted.
+The master must be square and divisible by three. For the default green-screen master, use `scripts/extract_grid_sheet.py --input-background green --remove-enclosed-green`; it removes the green screen, including enclosed green pockets between character parts, then recovers alpha, preserves white foreground details, shrinks each cell proportionally, and keeps a default 24px transparent safety margin. This option is safe only when the image prompt forbids green foreground clothing, props, food, or decorations. Use `--input-background checkerboard` only for a baked checkerboard and `--input-background auto` when the source format is unknown. Use `#ff00ff` for keyed crops so green ingredients are not deleted. If a green foreground object is connected to the green screen, stop and report it rather than broadening color deletion.
 
 Run the skill-owned scripts for 240×240 and 500×500 outputs. Never use broad color deletion to remove halos or backgrounds. If the validator finds only exact low-alpha key residue, use `scripts/clean_exact_key_residue.py` once with `--alpha-max 2` and validate again.
 

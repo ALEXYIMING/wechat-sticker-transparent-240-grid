@@ -1,4 +1,4 @@
 interface:
   display_name: "微信表情透明 240 九宫格版 / WeChat Sticker 240 Grid"
-  short_description: "中英双文：九宫格 PNG 与已有 MP4→透明 GIF / Bilingual grid PNG and MP4-to-GIF workflow"
-  default_prompt: "使用 $wechat-sticker-transparent-240-grid / Use $wechat-sticker-transparent-240-grid：从反应库随机抽9个不同反应，先展示中文清单和完整英文提示词再生成；静态完成后停止。已有 MP4 直接按微信规格逐帧裁切为透明 GIF，不生成视频。 / Randomize 9 reactions, show the Chinese list and full English prompt before generation, then stop after static delivery. For supplied MP4, crop frame-by-frame to WeChat transparent GIFs without generating video."
+  short_description: "中英双文：默认绿幕九宫格 PNG 与已有 MP4→透明 GIF / Bilingual green-screen grid PNG and MP4-to-GIF workflow"
+  default_prompt: "使用 $wechat-sticker-transparent-240-grid / Use $wechat-sticker-transparent-240-grid：默认生成 #00FF00 绿幕九宫格；从反应库随机抽9个不同反应，先展示中文清单和完整英文提示词再生成，静态完成后停止。已有 MP4 直接按微信规格逐帧裁切为透明 GIF，不生成视频。 / Generate a #00FF00 green-screen grid by default; randomize 9 reactions, show the Chinese list and full English prompt before generation, then stop after static delivery. For supplied MP4, crop frame-by-frame to WeChat transparent GIFs without generating video."

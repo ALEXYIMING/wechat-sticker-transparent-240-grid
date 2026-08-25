@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recover alpha from a baked checkerboard, pack safe 3x3 cells, and split."""
+"""Recover alpha from a green screen/checkerboard, then split a safe 3x3 sheet."""
 
 from __future__ import annotations
 
@@ -45,6 +45,89 @@ def recover_checkerboard(image: Image.Image) -> Image.Image:
     data = np.asarray(rgba).copy()
     data[background] = (0, 0, 0, 0)
     return Image.fromarray(data)
+
+
+def green_candidate_mask(rgb: np.ndarray) -> np.ndarray:
+    red = rgb[:, :, 0]
+    green = rgb[:, :, 1]
+    blue = rgb[:, :, 2]
+    return (
+        (green >= 100)
+        & (green >= red + 40)
+        & (green >= blue + 40)
+    )
+
+
+def recover_edge_green(image: Image.Image, remove_enclosed: bool = False) -> Image.Image:
+    """Remove green screen pixels, preferring edge-connected regions."""
+
+    rgba = image.convert("RGBA")
+    rgb = np.asarray(rgba.convert("RGB"), dtype=np.int16)
+    candidate = green_candidate_mask(rgb).astype(np.uint8)
+    candidate = cv2.morphologyEx(
+        candidate,
+        cv2.MORPH_CLOSE,
+        np.ones((3, 3), np.uint8),
+        iterations=1,
+    )
+    _, labels, _, _ = cv2.connectedComponentsWithStats(candidate, 8)
+    border_labels = np.unique(
+        np.concatenate(
+            [labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]]
+        )
+    )
+    border_labels = border_labels[border_labels != 0]
+    if not len(border_labels):
+        raise ValueError("未检测到与画布边缘连通的绿幕区域")
+
+    background = np.isin(labels, border_labels)
+    near_green = (
+        (rgb[:, :, 1] >= 80)
+        & (rgb[:, :, 1] >= rgb[:, :, 0] + 20)
+        & (rgb[:, :, 1] >= rgb[:, :, 2] + 20)
+    )
+    expanded = cv2.dilate(background.astype(np.uint8), np.ones((3, 3), np.uint8), 1)
+    background |= expanded.astype(bool) & near_green
+    if remove_enclosed:
+        background |= green_candidate_mask(rgb)
+
+    data = np.asarray(rgba).copy()
+    data[background] = (0, 0, 0, 0)
+    if remove_enclosed:
+        alpha = data[:, :, 3]
+        red = data[:, :, 0].astype(np.int16)
+        green = data[:, :, 1].astype(np.int16)
+        blue = data[:, :, 2].astype(np.int16)
+        spill = (
+            (alpha > 0)
+            & (green >= red + 10)
+            & (green >= blue + 10)
+        )
+        data[:, :, 1][spill] = np.maximum(data[:, :, 0][spill], data[:, :, 2][spill])
+    return Image.fromarray(data)
+
+
+def has_green_border(image: Image.Image) -> bool:
+    rgba = image.convert("RGBA")
+    rgb = np.asarray(rgba.convert("RGB"), dtype=np.int16)
+    border = np.concatenate(
+        [rgb[0, :], rgb[-1, :], rgb[:, 0], rgb[:, -1]], axis=0
+    )
+    return bool(green_candidate_mask(border.reshape((-1, 1, 3))).mean() >= 0.45)
+
+
+def recover_background(
+    image: Image.Image, mode: str, remove_enclosed_green: bool
+) -> Image.Image:
+    rgba = image.convert("RGBA")
+    alpha = np.asarray(rgba.getchannel("A"))
+    if alpha.min() < 255 or mode == "none":
+        return rgba
+    if mode == "green" or (mode == "auto" and has_green_border(rgba)):
+        return recover_edge_green(rgba, remove_enclosed=remove_enclosed_green and mode == "green")
+    if mode in {"auto", "checkerboard"}:
+        return recover_checkerboard(rgba)
+    raise ValueError(f"未知输入背景模式: {mode}")
 
 
 def output_stem(base_name: str, index: int, label: str | None) -> str:
@@ -110,10 +193,23 @@ def main() -> None:
     parser.add_argument("--labels", nargs=9, default=[])
     parser.add_argument("--key-color", default="#ff00ff")
     parser.add_argument("--safe-margin", type=int, default=24)
+    parser.add_argument(
+        "--input-background",
+        choices=("auto", "green", "checkerboard", "none"),
+        default="auto",
+        help="输入母图背景；默认自动识别边缘绿幕或棋盘格",
+    )
+    parser.add_argument(
+        "--remove-enclosed-green",
+        action="store_true",
+        help="绿幕模式下同时移除封闭的绿幕像素；仅在提示词禁止主体使用绿色时启用",
+    )
     args = parser.parse_args()
 
     with Image.open(args.sheet) as source:
-        sheet = recover_checkerboard(source)
+        sheet = recover_background(
+            source, args.input_background, args.remove_enclosed_green
+        )
     split_sheet(
         sheet,
         args.transparent_sheet,

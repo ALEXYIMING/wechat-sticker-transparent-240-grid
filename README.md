@@ -4,7 +4,7 @@
 
 ### 这是做什么的？
 
-这是一个用于制作微信表情九宫格物料的 Codex skill：从一张食物参考图生成一张无文字 3×3 九宫格母图，恢复真实透明背景，按安全边距拆成 9 个独立表情，并输出 240×240 与 500×500 RGBA PNG、浅色/深色预览、动画提示词和验收结果。
+这是一个用于制作微信表情九宫格物料的 Codex skill：从一张参考图默认生成一张带纯绿幕 `#00FF00` 的无文字 3×3 九宫格母图，默认移除边缘连通绿幕，并可在提示词禁止主体使用绿色时清理封闭绿幕后恢复真实透明，按安全边距拆成 9 个独立表情，并输出 240×240 与 500×500 RGBA PNG、浅色/深色预览、动画提示词和验收结果。
 
 它还支持第二种输入：用户直接提供已有 MP4 时，将 MP4 作为动画源逐帧裁切、去除边缘连通背景、缩放并压缩为微信透明 GIF。这个路线不会重新生成视频，也不会调用付费视频 API。
 
@@ -19,8 +19,9 @@
 ### 核心规则
 
 - 生图前展示 9 个反应和完整英文提示词；收到明确确认前不调用生图。
+- 静态母图默认使用 RGB 纯绿幕 `#00FF00`，除非用户明确指定其他背景；绿幕是中间母图底色，透明 PNG 仍由后处理输出。
 - 图片母图必须是正方形、可被 3 整除；默认每格保留 24px 透明安全边距。
-- 不把查看器棋盘格误认为真实透明；白色奶油、眼睛、高光和天然绿色食材必须保留。
+- 不把查看器棋盘格或绿幕误认为真实透明；默认只从画布边缘连通区域移除绿幕。默认绿幕提示词禁止主体使用绿色，因此可用 `--remove-enclosed-green` 清理人物缝隙中的封闭绿幕；如果主体本身需要绿色，停下来改背景或关闭该选项。
 - 默认使用 `#ff00ff` 洋红键控底，避免误删绿色食材。
 - 已有 MP4 路线输出 240×240、无限循环、全帧透明、严格小于 500000 字节的 GIF，并保留原始 MP4。
 - 如果 MP4 本身是 3×3 动画母片，必须逐帧拆成 9 条动画，不能只裁第一帧或把整张九宫格缩成一个 GIF。
@@ -67,7 +68,7 @@ scripts/validate_grid_pack.py
 
 ### What is this?
 
-This Codex skill creates WeChat sticker assets from a food reference image. It generates one text-free 3×3 sticker sheet, restores real transparency, splits the sheet into nine independently named stickers, and produces 240×240 and 500×500 RGBA PNGs, light/dark previews, animation prompts, and validation evidence.
+This Codex skill creates WeChat sticker assets from one reference image. It generates one text-free 3×3 RGB chroma-green master sheet by default, removes edge-connected green by default or explicitly removes enclosed green pockets when the prompt forbids green foreground elements, restores real transparency, splits the sheet into nine independently named stickers, and produces 240×240 and 500×500 RGBA PNGs, light/dark previews, animation prompts, and validation evidence.
 
 It also accepts existing MP4 animation sources. In that route, the MP4 is an input asset: frames are cropped, edge-connected flat backgrounds are removed conservatively, and the result is encoded as WeChat-compatible transparent GIFs. It does not generate a video or call a paid video API.
 
@@ -77,10 +78,10 @@ Use it when the user explicitly asks for a 3×3 grid master sheet, nine split We
 
 ### Workflow contract
 
-1. Before image generation, show the nine reactions and the complete English prompt. Wait for an explicit confirmation.
-2. Require a square master divisible by three. Recover true alpha when a generator bakes a checkerboard preview into an RGB file.
+1. Before image generation, show the nine reactions and the complete English prompt. Wait for an explicit confirmation. The prompt must require a flat RGB chroma-green screen (`#00FF00`) unless the user explicitly requests another background.
+2. Require a square master divisible by three. Use `scripts/extract_grid_sheet.py --input-background green --remove-enclosed-green` for the default green-screen master, or `checkerboard` for a baked checkerboard / `auto` when the source format is unknown. The enclosed-green option is only safe when the prompt forbids green foreground elements.
 3. Split all nine cells with a default 24px transparent safety margin. Preserve white cream, eyes, highlights, and natural green ingredients.
-4. Use magenta `#ff00ff` keyed sources when keyed extraction is needed; never use broad white/green deletion.
+4. Use magenta `#ff00ff` keyed sources when keyed extraction is needed; never use broad white/green deletion. If a green foreground object is connected to the green screen, stop and report it.
 5. Validate exactly nine keyed sources, nine 240×240 RGBA PNGs, nine 500×500 RGBA PNGs, transparent corners, non-empty subjects, zero visible key residue, and transparent grid boundary strips.
 6. For supplied MP4, preserve the original file and encode 240×240, looping, fully transparent GIFs under 500000 bytes. A 3×3 animated sheet must be split on every frame into nine animations before GIF encoding.
 7. AI video generation remains a separate paid workflow with a fresh confirmation before generation and another confirmation before GIF conversion.

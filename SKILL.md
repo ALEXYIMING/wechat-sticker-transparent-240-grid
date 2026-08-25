@@ -1,18 +1,18 @@
 ---
 name: wechat-sticker-transparent-240-grid
-description: "从一张食物参考图先生成一张无文字的 3×3 九宫格表情母图，再安全拆分为 9 张透明微信表情，输出 240/500 PNG、预览、动画提示词和静态验收；也支持用户提供已有 MP4 后按微信透明 GIF 规格逐帧裁切转换，但不负责在该路线生成视频。适用于用户明确要求九宫格版，不替代逐张生成的 wechat-sticker-transparent-240。"
+description: "从一张参考图先生成默认带纯绿幕底的无文字 3×3 九宫格表情母图，再安全恢复透明并拆分为 9 张微信表情，输出 240/500 PNG、预览、动画提示词和静态验收；也支持用户提供已有 MP4 后按微信透明 GIF 规格逐帧裁切转换，但不负责在该路线生成视频。适用于用户明确要求九宫格版，不替代逐张生成的 wechat-sticker-transparent-240。"
 ---
 
 # 微信表情透明 240 九宫格版
 
-本技能是 `wechat-sticker-transparent-240` 的独立九宫格派生版。它保留原技能的透明 PNG、深浅色检查、动画提示词和视频/GIF 付费闸门，但把静态生图流程改成：
+本技能是 `wechat-sticker-transparent-240` 的独立九宫格派生版。它保留原技能的透明 PNG、深浅色检查、动画提示词和视频/GIF 付费闸门，但把静态生图流程改成默认先生成绿幕母图，再恢复真实透明：
 
 ```text
 一张食物参考图
         ↓
-一次生成一张 3×3 九宫格母图
+一次生成一张带纯绿幕底的 3×3 九宫格母图
         ↓
-恢复真实透明 / 保证安全间隔
+恢复边缘连通绿幕（绿幕模式可选清理封闭绿幕），恢复真实透明 / 保证安全间隔
         ↓
 等分拆成 9 张键控源图
         ↓
@@ -31,7 +31,7 @@ English documentation is maintained alongside this Chinese operational skill in 
 
 先判断用户交付的媒介，不要把三条路线混在一起：
 
-- 图片输入：按本技能的九宫格母图、透明恢复、等分拆分和 240/500 PNG 流程执行。
+- 图片输入：按本技能的九宫格母图、绿幕恢复透明、等分拆分和 240/500 PNG 流程执行。静态母图生图默认使用纯绿幕 `#00FF00`；只有用户明确要求其他背景时才改变这个默认值。
 - 用户已经提供 MP4，并要求裁切成微信表情：把 MP4 当作已有动画源，直接进入“MP4→微信透明 GIF”路线；禁止调用 `image_gen`、视频生成平台或任何付费视频 API。保留原始 MP4，不覆盖、不重新生成动画。
 - 用户只说“检查 MP4”或只提供文件而未要求转换：保持只读，不抽帧、不裁切、不生成 GIF。
 - 用户要求从静态图生成动画：才进入 AI 生视频付费闸门；生成完成后再按单独规则处理 GIF。
@@ -53,14 +53,14 @@ English documentation is maintained alongside this Chinese operational skill in 
 
 ## 固定英文风格底稿与随机反应库
 
-下面这段英文是本技能的固定风格底稿，必须逐字保留并放入每次最终提交给生图工具的英文提示词中：
+下面这段英文是本技能的固定风格底稿，必须逐字保留并放入每次最终提交给生图工具的英文提示词中。它已经包含本技能的默认绿幕要求：
 
 ```text
 Create a Meme sticker pack based on the images attached, remixing with 😎😛💕🚀🥳. Use exaggerated internet-reaction expressions, including crying, confusion, shock, smugness, side-eye, and deadpan disbelief, with awkward poses, low-fi cutout textures, and absurd humor.
-Create a single square(1:1) transparent sticker sheet with nine distinct stickers arranged in a 3×3 grid, each showing a different expression, pose, or reaction. Separate the stickers with wide, fully transparent gaps. No background, shadows, or overlapping elements.
+Create a single square(1:1) RGB green-screen sticker sheet with nine distinct stickers arranged in a 3×3 grid, each showing a different expression, pose, or reaction. Separate the stickers with wide, fully opaque chroma-green gaps. Use a flat pure chroma-green background (#00FF00) behind all stickers. No shadows, gradients, or overlapping elements.
 ```
 
-这段固定底稿锁定整体风格，不锁定每一轮的具体九个格子。每次使用时，在它后面追加本轮随机抽中的 9 个英文反应描述，以及主体参考图、无文字、Emoji 视觉元素、边界安全间隔等动态约束。动态九格清单优先决定本轮具体内容。
+这段固定底稿锁定整体风格和绿幕默认值，不锁定每一轮的具体九个格子。每次使用时，在它后面追加本轮随机抽中的 9 个英文反应描述，以及主体参考图、无文字、Emoji 视觉元素、边界安全间隔等动态约束。除非用户明确要求其他背景，动态约束不得取消绿幕。
 
 反应库固定保存为以下 24 个候选。中文用于和用户对齐，英文短句用于拼接最终生图提示词：
 
@@ -107,16 +107,17 @@ Create a single square(1:1) transparent sticker sheet with nine distinct sticker
 
 只提交一次九宫格母图生图任务，不用同一提示词生成九张独立图。最终英文提示词必须先逐字包含上面的固定英文底稿，再追加本轮随机的 9 个 English prompt cue 和以下约束：
 
-- 输出一张 1:1 正方形母图，严格 3×3 等大单元格；
+- 输出一张 1:1 正方形 RGB 绿幕母图，严格 3×3 等大单元格；
 - 九个格子各自只有一个独立主体，内容不越过第三分隔线；
 - 所有眼睛、手脚、眼泪、爱心、配料、彩屑、帽子、火箭和奶酪丝都离各自格子边界至少约 28px；
-- 格子之间是宽且完全透明的间隔，不要网格线、边框、白底、阴影、光晕、地面、反光或重叠；
+- 格子之间是宽且完全不透明的纯绿间隔，不要网格线、边框、白底、阴影、光晕、地面、反光或重叠；
+- 绿幕只出现在背景，使用均匀的 `#00FF00`，不得有渐变、纹理、地面、反光或绿色溢出到主体；主体不得使用绿色服装、配料、道具或装饰，以便安全清理封闭绿幕；
 - 主题食物保持可识别的原始比例、色板、配料和手绘/剪纸质感；
 - 九个表情真正不同，覆盖用户指定的哭泣、困惑、震惊、得意、侧目、死板怀疑等反应；
 - Emoji 只转译为视觉元素，不出现 Unicode 字符；
 - 画面中绝不出现任何中文、英文、字母、数字、标点、字幕、气泡、Logo、签名或水印。
 
-生图后立即检查文件：不要把查看器显示的棋盘格误判成真实 Alpha。若文件是 RGB 且棋盘格已经烘焙进图像，使用 `scripts/extract_grid_sheet.py` 恢复透明；若文件已有真实 Alpha，脚本会保留它。
+生图后立即检查文件：不要把查看器显示的棋盘格误判成真实 Alpha，也不要把绿幕误判成透明。默认 RGB 绿幕母图使用 `scripts/extract_grid_sheet.py --input-background green --remove-enclosed-green` 恢复透明；若文件是棋盘格 RGB 图，使用 `--input-background checkerboard`；若文件已有真实 Alpha，脚本会保留它。绿幕模式只针对色度绿；启用 `--remove-enclosed-green` 时会连同主体缝隙中的封闭绿幕一起移除，因此提示词必须禁止主体使用绿色，若主体本身需要绿色则停下来改背景或改用不带该选项的边缘连通模式。
 
 若母图不是正方形、不能被 3 整除、格子不均等或表情已在边界被裁切，先停止并重新生成或修复母图，不要盲目拆分。
 
@@ -124,13 +125,13 @@ Create a single square(1:1) transparent sticker sheet with nine distinct sticker
 
 `extract_grid_sheet.py` 会：
 
-1. 从外边界识别并移除烘焙的浅色棋盘格；
-2. 保留前景中的白色奶酪、眼睛和浅色高光；
+1. 自动识别或按参数识别边缘连通的绿幕、烘焙棋盘格或已有 Alpha；
+2. 默认只移除边缘连通的绿幕/棋盘格，保留前景中的白色奶酪、眼睛、浅色高光和未与边缘连通的绿色主体；绿幕提示词明确禁止绿色主体时，可用 `--remove-enclosed-green` 清理人物缝隙中的封闭绿幕；
 3. 将每格整体等比例缩小并居中，默认保留 24px 透明安全边距；
 4. 保持完整单格画布，不自动裁切 Alpha 包围盒；
 5. 输出透明母图、9 张完整单格透明源图和 9 张洋红键控源图。
 
-该脚本需要当前环境可导入 `Pillow`、`numpy` 和 `cv2`；依赖缺失时先报告并补齐依赖，不要改用广泛颜色删除来替代棋盘格恢复。
+该脚本需要当前环境可导入 `Pillow`、`numpy` 和 `cv2`；依赖缺失时先报告并补齐依赖，不要改用广泛颜色删除来替代边缘连通绿幕/棋盘格恢复。如果主体绿色区域与绿幕连成一片，停止并报告，不要扩大颜色阈值硬抠。
 
 前景含青椒、罗勒等绿色食材时，默认使用 `#ff00ff` 洋红键控底；不要用绿色键控，以免删除天然食材。示例：
 
@@ -143,7 +144,9 @@ python3 scripts/extract_grid_sheet.py \
   --base-name 主题 \
   --labels 哭泣 困惑 震惊 得意墨镜 吐舌搞怪 尴尬侧目 死鱼眼怀疑 爱心恋爱脑 火箭庆祝 \
   --key-color '#ff00ff' \
-  --safe-margin 24
+  --safe-margin 24 \
+  --input-background green \
+  --remove-enclosed-green
 ```
 
 文件名以中文食物名为主体，并用表情后缀区分九格，例如 `01-芝加哥厚底披萨-哭泣.png`。主题食物名必须同步出现在源图、240、500、动画提示词标题、首帧文件名和 `文案.txt` 中。
@@ -227,7 +230,7 @@ python3 scripts/make_grid_previews.py \
 ```text
 主题-九宫格版/
 ├── 母图/
-│   ├── 主题-九宫格-生图.png
+│   ├── 主题-九宫格-绿幕生图.png
 │   └── 主题-九宫格-透明.png
 ├── chroma-sources/             # 9 张洋红键控源图
 ├── transparent-240/            # 9 张 240×240 RGBA
