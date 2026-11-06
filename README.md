@@ -87,3 +87,9 @@ Use it when the user explicitly asks for a 3×3 grid master sheet, nine split We
 7. AI video generation remains a separate paid workflow with a fresh confirmation before generation and another confirmation before GIF conversion.
 
 See [SKILL.en.md](SKILL.en.md) for the detailed English workflow and [references/animation-video-workflow.md](references/animation-video-workflow.md) for the media-route procedures.
+
+## 新增GIF工作流 / Added GIF workflow
+
+支持固定文字层、直接GIF能力核验、连续姿势图集合成、像素采样、制作清单及最终GIF逐帧深浅色预览与版本绑定验收。默认九宫格仍然无字；新增功能不意味着自动生成动画或追加付费任务。详见 [分层GIF工作流](references/layered-gif-workflow.md)。
+
+Adds fixed caption layers, current direct-GIF capability checks, real pose-atlas composition, pixel sampling, production manifests and final decoded-frame light/dark review bound to the GIF revision. The nine-grid default remains text-free. Animation generation and paid retries require the appropriate user scope. See the [English workflow](SKILL.en.md#layered-captions-direct-gif-and-revision-bound-review).

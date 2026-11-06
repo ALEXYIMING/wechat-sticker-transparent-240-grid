@@ -1,3 +1,5 @@
+> 动画制作先按 [layered-gif-workflow.md](layered-gif-workflow.md) 分流。直接GIF和连续姿势合成不要求先生成MP4；以下视频付费及二次确认规则用于AI生视频路线。用户明确授权的直接GIF生成可完成必要本地编码，但不授权额外重试。
+
 # 动画提示词、付费视频与透明 GIF
 
 ## 输入类型分流
@@ -109,3 +111,5 @@ python3 scripts/prepare_transparent_gifs.py \
 这会使用同名 500×500 透明 PNG 保护标题、主体和彩色结构，再移除封闭浅色背景。仍需人工查看黑底关键帧，不得只依赖脚本验证。
 
 压缩优先级：保持 `240×240`，依次尝试较低色板和 `10/8/6/5 FPS`。高动态特效可降至 6 FPS；不要先降低尺寸。
+
+所有GIF最终执行 `scripts/sticker_animation.py review`，检查实际交付帧、深浅底、播放、首尾衔接；审查绑定文件SHA-256。

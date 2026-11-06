@@ -11,8 +11,8 @@ It also supports an existing-MP4 route: when the user supplies MP4 files and exp
 - Use this skill only when the user asks for a “3×3 grid”, “nine-grid master”, or “split the grid into nine stickers”.
 - If the user supplies only a static reference image, follow the static PNG workflow.
 - If the user supplies an existing MP4 and asks for GIF conversion, follow the existing-MP4 workflow below. A clear conversion request is sufficient authorization for local processing; merely attaching an MP4 for inspection is not.
-- If the user asks to create animation from static PNGs, use the separate AI-video gate. Never infer paid video authorization from an earlier static confirmation.
-- Keep `/Users/alex.feng/微信表情包/.codex/skills/wechat-sticker-transparent-240/` unchanged; this grid skill owns its own scripts and references.
+- If the user asks to create animation from static PNGs, first choose direct GIF, pose-frame composition, explicitly requested light motion or AI video; only the AI-video route uses the separate MP4 gate. Never infer paid video authorization from an earlier static confirmation.
+- Do not change `/Users/alex.feng/微信表情包/.codex/skills/wechat-sticker-transparent-240/` during ordinary grid tasks unless the user explicitly requests joint maintenance; this grid skill owns its own scripts and references.
 - Unless the user explicitly requests another background, every static image-generation prompt must require a flat RGB chroma-green screen (`#00FF00`) across the cells and the gaps. The green screen is an intermediate master background, not the final transparent sticker background.
 
 ## Static image workflow
@@ -98,3 +98,13 @@ theme-grid-stickers/
 ├── 动画提示词.md
 └── 文案.txt
 ```
+
+## Layered captions, direct GIF and revision-bound review
+
+For animation, layered text or batch progress, read [layered-gif-workflow.md](references/layered-gif-workflow.md) and use this skill's own `scripts/sticker_animation.py`. Preserve the text-free grid default. Add captions only for an explicitly requested captioned derivative; generate text-free art and keep captions fixed across all frames. A multi-pose animation atlas is a time sequence for one action, distinct from the nine independent stickers in a 3×3 sheet.
+
+Route direct animated GIF output, genuine pose-frame composition, explicitly selected light motion, and supplied MP4 conversion separately. Verify the CURRENT model, tool fields, reference-image/alpha support and account eligibility before direct GIF generation. GPT Image 2.6 supports animated GIF in official documentation verified on 2026-11-06; this does not prove that every wrapper exposes it. A current request for N GIFs authorizes the covered route and local encoding, not extra paid attempts; do not require an artificial MP4 stage. Existing AI-video gates still apply to that route, and static-only tasks stop after static delivery.
+
+Use `plan` for a non-overwriting production manifest and character invariants; `compose` for GIF/PNG frames/atlas to fixed-size GIF with optional captions, with `--pixel` for nearest-neighbor pixel art. Keep 240×240 and strictly less than 500000 bytes; preserve timing and actual poses rather than silently shrinking or dropping frames. Frame counts are task-dependent. Only use edge-connected chroma removal after confirming that the key color is not foreground.
+
+Run `review` on the FINAL delivered GIF to extract every numbered frame, native-size light/dark sheets, actual-timing player, technical audit and pending review. Inspect faces, hands, accessories, captions, normal playback and loop seam. Scores only nominate possible defects. Run `check` after actual inspection; review binds to SHA-256 and is invalid after revision. Keep technical, assistant visual, user acceptance and platform status separate. Leave playback pending without actual playback evidence. Preserve uncaptioned sources and user originals; no paid retry without scope and cost authorization.

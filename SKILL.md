@@ -1,6 +1,6 @@
 ---
 name: wechat-sticker-transparent-240-grid
-description: "从一张参考图先生成默认带纯绿幕底的无文字 3×3 九宫格表情母图，再安全恢复透明并拆分为 9 张微信表情，输出 240/500 PNG、预览、动画提示词和静态验收；也支持用户提供已有 MP4 后按微信透明 GIF 规格逐帧裁切转换，但不负责在该路线生成视频。适用于用户明确要求九宫格版，不替代逐张生成的 wechat-sticker-transparent-240。"
+description: "从一张参考图先生成默认带纯绿幕底的无文字 3×3 九宫格表情母图，再安全恢复透明并拆分为 9 张微信表情，输出 240/500 PNG、预览、动画提示词和静态验收；也支持已有MP4转透明GIF、连续姿势合成、固定字幕与最终GIF逐帧验收；直接GIF生成先核实当前工具能力及授权。适用于用户明确要求九宫格版，不替代逐张生成的 wechat-sticker-transparent-240。"
 ---
 
 # 微信表情透明 240 九宫格版
@@ -21,9 +21,15 @@ description: "从一张参考图先生成默认带纯绿幕底的无文字 3×3 
 
 当用户只要求逐张生成表情时，使用原技能；只有用户明确要求“九宫格”“3×3 母图后拆分”时才使用本技能。
 
+## 分层字幕、原生GIF和逐帧验收
+
+涉及GIF、连续姿势、文字排版或批量进度时读取 [layered-gif-workflow.md](references/layered-gif-workflow.md)，使用本技能自己的 `scripts/sticker_animation.py`。默认无字九宫格保持无字；只有用户明确要有字衍生版才叠加文字。九宫格9个独立表情与一个动作的多帧图集是两种输入，不混用。原生GIF输出、连续姿势合成和已有MP4转换分别分流；用户当次明确要求制作GIF时按已授权路线执行，不强制先生成MP4。
+
+所有最终GIF增加逐帧浅色/深色检查、实际播放/首尾衔接与SHA-256绑定的验收记录。制作清单保存角色固定特征、源图、240/500、动画和各项状态；技术检查、助手审查和用户确认分别记录。新增功能不改变已有绿幕九宫格的英文提示词与静态确认规则。
+
 ## 不修改原技能
 
-本技能必须保持 `/Users/alex.feng/微信表情包/.codex/skills/wechat-sticker-transparent-240/` 原样不变。新技能使用自己的 `scripts/` 和 `references/` 副本；不要把九宫格逻辑写回原技能。
+日常九宫格任务不得修改 `/Users/alex.feng/微信表情包/.codex/skills/wechat-sticker-transparent-240/`；只有用户明确要求同时维护两项技能时才同步更新。新技能使用自己的 `scripts/` 和 `references/` 副本；不要把九宫格逻辑写回原技能。
 
 English documentation is maintained alongside this Chinese operational skill in `README.md` and `SKILL.en.md`. The English companion must describe the same scope, gates, file formats, and MP4-to-GIF behavior; update both language versions when changing the workflow.
 
@@ -34,7 +40,7 @@ English documentation is maintained alongside this Chinese operational skill in 
 - 图片输入：按本技能的九宫格母图、绿幕恢复透明、等分拆分和 240/500 PNG 流程执行。静态母图生图默认使用纯绿幕 `#00FF00`；只有用户明确要求其他背景时才改变这个默认值。
 - 用户已经提供 MP4，并要求裁切成微信表情：把 MP4 当作已有动画源，直接进入“MP4→微信透明 GIF”路线；禁止调用 `image_gen`、视频生成平台或任何付费视频 API。保留原始 MP4，不覆盖、不重新生成动画。
 - 用户只说“检查 MP4”或只提供文件而未要求转换：保持只读，不抽帧、不裁切、不生成 GIF。
-- 用户要求从静态图生成动画：才进入 AI 生视频付费闸门；生成完成后再按单独规则处理 GIF。
+- 用户要求从静态图生成动画：先区分直接GIF、连续姿势合成、本地轻动态和AI生视频，按分层GIF参考文件判断当前工具能力与授权；只有AI生视频走MP4闸门。
 
 已有 MP4 的 GIF 路线仍然复用本技能自己的 `scripts/prepare_transparent_gifs.py` 和 `references/animation-video-workflow.md`：逐帧移除边缘连通的平坦背景，保持白色奶油、眼睛、高光和浅色装饰，按微信规格输出 240×240、无限循环、全帧有透明像素、严格小于 500000 字节的 GIF。若 MP4 是一张 3×3 动画母片，必须先对每一帧按同一九宫格边界和 24px 安全边距拆成 9 条独立帧序列，再分别编码为 9 个 GIF；不能把整张九宫格缩成一个 GIF，也不能只裁第一帧。
 
@@ -257,3 +263,5 @@ python3 scripts/make_grid_previews.py \
 只有下一步是 AI 生视频时，才等待用户当次明确回复“确认执行”“开始生成视频”或同等清晰指令，然后读取 [animation-video-workflow.md](references/animation-video-workflow.md) 并进入付费视频阶段。视频全部下载后再次停止，等待用户明确确认 GIF 转换。
 
 如果用户已经提供 MP4 并明确要求转 GIF，不进入付费视频闸门；读取同一参考文件中的“已有 MP4→透明 GIF”路线，直接进行逐帧裁切、透明化、压缩和验收。只要 MP4 是用户交付的已有文件，转换本身不等于生成视频，也不需要调用视频生成 API。无论来源如何，原始 MP4 都必须保留，GIF 仍需满足 240×240、约 4 秒、无限循环、全帧透明、严格小于 500000 字节。
+
+最终GIF交付还须执行分层GIF参考文件中的 `review` 和版本绑定检查；没有实际播放证据时保留待审状态。
