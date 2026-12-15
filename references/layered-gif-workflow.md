@@ -9,7 +9,7 @@ python3 scripts/sticker_animation.py plan --character 大白鹅 --reference 参�
   --names 收到 哼 抱抱你 给你打气 --output production.json
 ```
 
-在 `character` 中填写实际参考图支持的固定特征（轮廓、头身比、眼距、嘴鼻关系、主色、标志配饰）、允许变化和禁改项。上架素材引用同一角色卡。逐项更新源图、240/500、动画源、GIF、生成次数和三类验收状态。清单记录进度，不是生成授权；未完成、失败和旧版不能写成通过。重跑前读已有状态，不重复付费任务。
+无字项目追加 `--no-captions`，把反应名称留作文件标签。在 `character` 中填写实际参考图支持的固定特征（轮廓、头身比、眼距、嘴鼻关系、主色、标志配饰）、允许变化和禁改项。上架素材引用同一角色卡。逐项更新源图、240/500、动画源、GIF、生成次数和三类验收状态。清单记录进度，不是生成授权；未完成、失败和旧版不能写成通过。重跑前读已有状态，不重复付费任务。
 
 新角色先选一个代表动作或一小批验证，稳定后再扩展；批量数量按用户授权，不固定每次都必须生成4个。默认批次大小4只是整理方式。
 
@@ -20,9 +20,13 @@ python3 scripts/sticker_animation.py plan --character 大白鹅 --reference 参�
 程序字使用用户有使用权的本地中文字体。`classic/cute/heritage/brush` 是候选方案，按实际参考图和反馈选择；不把自动亮度/饱和度判断称为审美识别。书法模式必须提供真正书法字体。用最终240尺寸检查缺字、截断、遮脸、深浅底对比。
 
 ```bash
+python3 scripts/sticker_animation.py caption 无字原画.png --out-dir 分层/01-收到 \
+  --caption 收到 --font /path/to/CJK-font.ttc --size 500
 python3 scripts/sticker_animation.py compose 无字原始.gif 透明GIF/01-收到.gif \
   --caption 收到 --font /path/to/CJK-font.ttc --caption-style classic
 ```
+
+静态命令输出同尺寸的 `art.png`、`caption.png`、`composite.png` 和参数记录。将合成图按编号命名后用于静态导出，保留原始高清无字稿。默认 `reserve` 按整画布等比预留字区。原图已留空可用 `--layout overlay`，发生遮挡会报错。逐项检查字体缺字和实际构图。
 
 保存未加字动画源、实际文字、字体名称/路径和排版参数；以后改字从无字源重新合成。不要从压缩成品反复加工。脚本不覆盖源文件或已有输出。
 
@@ -35,11 +39,9 @@ python3 scripts/sticker_animation.py compose 无字原始.gif 透明GIF/01-收�
 
 用户明确要求制作N个GIF且当前任务已覆盖所选路线时，执行该范围内的生成与本地编码，不要求先验收不存在的MP4。静态交付、提示词或历史授权不能推断为新增付费动画授权；任何额外次数、失败重试、替代版本、模型或预算变化都先说明数量及费用并取得授权。连接无权限或无额度时报告，不提交任务试探、不更换同服务模型绕过限制。
 
-### 当前原生GIF能力记录（2026-11-06核验）
+### 核实当前入口
 
-OpenAI官方文档确认GPT Image 2.6支持GIF输出：`output_format="gif"`、`frame_count`（当前参考文档2–16）、`frame_duration_ms`，图片尺寸/总像素另有限制。当前官方主指南还描述了编辑端点参考图引导，但部分连接仅暴露纯文本GIF，必须以当前工具契约与实际响应为准；不要照搬旧缓存中2–64帧的说法。透明参数对GIF的支持也要核实，实际逐帧检查Alpha，不根据“transparent”提示词宣称成功。
-
-参考：<https://developers.openai.com/api/docs/guides/image-generation>；<https://developers.openai.com/api/reference/python/resources/images/methods/generate>。这是核验日期的记录，未来执行前检查当前契约；本技能不内置付费API调用器。
+只看当前会话实际暴露的参数。内置图片工具若只有提示词、参考图和透明背景开关，不能承诺直接出 GIF。明确指定并授权 API 时，再核对[官方生图指南](https://developers.openai.com/api/docs/guides/image-generation)中 Generate animated GIF output 一节及所选模型。检查生成或编辑端点、可用帧数、逐帧时长、总像素与透明支持。把时长换算成帧数和每帧毫秒，GIF 以 10ms 为单位；不把参数写进静态提示词冒充工具选项。返回后实测格式、有效帧数、透明与时长。
 
 ### 姿势图集合成
 

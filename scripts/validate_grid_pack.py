@@ -35,15 +35,22 @@ def main() -> None:
     parser.add_argument("--master", type=Path)
     parser.add_argument("--key-color", default="#ff00ff")
     parser.add_argument("--safe-margin", type=int, default=24)
+    parser.add_argument("--matte-source", choices=["native", "green", "magenta", "legacy"],
+                        default="legacy", help="Actual screen of the master, independent of archive copies")
     args = parser.parse_args()
     key = parse_color(args.key_color)
+    screen = {"native": None, "green": (0, 255, 0), "magenta": (255, 0, 255), "legacy": key}[args.matte_source]
 
     sources = pngs(args.source_dir)
     if len(sources) != 9:
         raise AssertionError(f"source count={len(sources)}, expected 9")
+    if [p.name[:3] for p in sources] != [f"{n:02d}-" for n in range(1, 10)]:
+        raise AssertionError("expected unique ordered source IDs 01- through 09-")
     source_sizes = set()
     for path in sources:
-        image = Image.open(path).convert("RGB")
+        image = Image.open(path)
+        if image.format != "PNG" or image.mode != "RGB" or image.width != image.height:
+            raise AssertionError(f"{path}: expected square RGB PNG")
         source_sizes.add(image.size)
         pixels = np.asarray(image)
         corners = [tuple(pixels[y, x]) for x, y in [(0, 0), (image.width - 1, 0), (0, image.height - 1), (image.width - 1, image.height - 1)]]
@@ -57,8 +64,12 @@ def main() -> None:
         files = pngs(directory)
         if len(files) != 9:
             raise AssertionError(f"{directory}: count={len(files)}, expected 9")
-        for path in files:
+        for source, path in zip(sources, files):
+            if path.stem not in (source.stem, f"{source.stem}-{expected[0]}"):
+                raise AssertionError(f"{path}: filename does not match {source.name}")
             image = Image.open(path)
+            if image.format != "PNG" or image.n_frames != 1:
+                raise AssertionError(f"{path}: expected static PNG")
             if image.mode != "RGBA" or image.size != expected:
                 raise AssertionError(f"{path}: expected RGBA {expected}, got {image.mode} {image.size}")
             rgba = np.asarray(image)
@@ -66,10 +77,14 @@ def main() -> None:
             if int(alpha.max()) == 0:
                 raise AssertionError(f"{path}: empty subject")
             assert_corners_transparent(alpha, path)
-            residue = ((rgba[:, :, 0] == key[0]) & (rgba[:, :, 1] == key[1]) & (rgba[:, :, 2] == key[2]) & (alpha > 0)).sum()
-            if int(residue):
-                raise AssertionError(f"{path}: visible exact key residue={int(residue)}")
-        print(f"{directory}: PASS | count=9 | size={expected} | RGBA | transparent corners | key residue=0")
+            if screen is not None:
+                distance = np.abs(rgba[:, :, :3].astype(np.int16) - screen).max(axis=2)
+                if np.any((distance == 0) & (alpha > 0)):
+                    raise AssertionError(f"{path}: visible exact key residue")
+                count = int(((distance <= 42) & (alpha >= 64)).sum())
+                if count:
+                    print(f"WARNING {path}: review {count} pixels close to screen color")
+        print(f"{directory}: PASS | count=9 | size={expected} | RGBA | transparent corners | matte={args.matte_source}")
 
     if args.master:
         image = Image.open(args.master)
@@ -78,9 +93,15 @@ def main() -> None:
         alpha = np.asarray(image.getchannel("A"))
         assert_corners_transparent(alpha, args.master)
         cell = image.width // 3
-        if args.safe_margin * 2 >= cell:
+        if source_sizes != {(cell, cell)}:
+            raise AssertionError("master and source cell dimensions differ")
+        if args.safe_margin < 0 or args.safe_margin * 2 >= cell:
             raise AssertionError("safe-margin is too large for the master cell")
-        for boundary in (cell, cell * 2):
+        for i in range(9):
+            row, col = divmod(i, 3)
+            if not alpha[row*cell:(row+1)*cell, col*cell:(col+1)*cell].max():
+                raise AssertionError(f"master cell {i+1} is empty")
+        for boundary in (cell, cell * 2) if args.safe_margin else ():
             if int(alpha[:, boundary - args.safe_margin : boundary + args.safe_margin].max()):
                 raise AssertionError(f"{args.master}: vertical boundary strip is not transparent at {boundary}")
             if int(alpha[boundary - args.safe_margin : boundary + args.safe_margin, :].max()):

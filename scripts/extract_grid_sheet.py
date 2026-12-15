@@ -10,6 +10,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from sticker_matte import check_alpha, load_static, remove_key
+
 
 def parse_color(raw: str) -> tuple[int, int, int]:
     value = raw.strip().lstrip("#")
@@ -47,87 +49,31 @@ def recover_checkerboard(image: Image.Image) -> Image.Image:
     return Image.fromarray(data)
 
 
-def green_candidate_mask(rgb: np.ndarray) -> np.ndarray:
-    red = rgb[:, :, 0]
-    green = rgb[:, :, 1]
-    blue = rgb[:, :, 2]
-    return (
-        (green >= 100)
-        & (green >= red + 40)
-        & (green >= blue + 40)
-    )
-
-
-def recover_edge_green(image: Image.Image, remove_enclosed: bool = False) -> Image.Image:
-    """Remove green screen pixels, preferring edge-connected regions."""
-
+def recover_background(image, mode, remove_enclosed_green):
     rgba = image.convert("RGBA")
-    rgb = np.asarray(rgba.convert("RGB"), dtype=np.int16)
-    candidate = green_candidate_mask(rgb).astype(np.uint8)
-    candidate = cv2.morphologyEx(
-        candidate,
-        cv2.MORPH_CLOSE,
-        np.ones((3, 3), np.uint8),
-        iterations=1,
-    )
-    _, labels, _, _ = cv2.connectedComponentsWithStats(candidate, 8)
-    border_labels = np.unique(
-        np.concatenate(
-            [labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]]
-        )
-    )
-    border_labels = border_labels[border_labels != 0]
-    if not len(border_labels):
-        raise ValueError("未检测到与画布边缘连通的绿幕区域")
-
-    background = np.isin(labels, border_labels)
-    near_green = (
-        (rgb[:, :, 1] >= 80)
-        & (rgb[:, :, 1] >= rgb[:, :, 0] + 20)
-        & (rgb[:, :, 1] >= rgb[:, :, 2] + 20)
-    )
-    expanded = cv2.dilate(background.astype(np.uint8), np.ones((3, 3), np.uint8), 1)
-    background |= expanded.astype(bool) & near_green
-    if remove_enclosed:
-        background |= green_candidate_mask(rgb)
-
-    data = np.asarray(rgba).copy()
-    data[background] = (0, 0, 0, 0)
-    if remove_enclosed:
-        alpha = data[:, :, 3]
-        red = data[:, :, 0].astype(np.int16)
-        green = data[:, :, 1].astype(np.int16)
-        blue = data[:, :, 2].astype(np.int16)
-        spill = (
-            (alpha > 0)
-            & (green >= red + 10)
-            & (green >= blue + 10)
-        )
-        data[:, :, 1][spill] = np.maximum(data[:, :, 0][spill], data[:, :, 2][spill])
-    return Image.fromarray(data)
+    if rgba.getchannel("A").getextrema()[0] < 255:
+        return remove_key(rgba)
+    if mode == "none":
+        return check_alpha(rgba)
+    if mode == "checkerboard":
+        return check_alpha(recover_checkerboard(rgba))
+    if remove_enclosed_green and mode != "green":
+        raise ValueError("清理封闭绿幕需要显式指定 green")
+    return remove_key(rgba, expected=mode, enclosed=remove_enclosed_green)
 
 
-def has_green_border(image: Image.Image) -> bool:
-    rgba = image.convert("RGBA")
-    rgb = np.asarray(rgba.convert("RGB"), dtype=np.int16)
-    border = np.concatenate(
-        [rgb[0, :], rgb[-1, :], rgb[:, 0], rgb[:, -1]], axis=0
-    )
-    return bool(green_candidate_mask(border.reshape((-1, 1, 3))).mean() >= 0.45)
-
-
-def recover_background(
-    image: Image.Image, mode: str, remove_enclosed_green: bool
-) -> Image.Image:
-    rgba = image.convert("RGBA")
-    alpha = np.asarray(rgba.getchannel("A"))
-    if alpha.min() < 255 or mode == "none":
-        return rgba
-    if mode == "green" or (mode == "auto" and has_green_border(rgba)):
-        return recover_edge_green(rgba, remove_enclosed=remove_enclosed_green and mode == "green")
-    if mode in {"auto", "checkerboard"}:
-        return recover_checkerboard(rgba)
-    raise ValueError(f"未知输入背景模式: {mode}")
+def check_layout(sheet):
+    """Check the unsplit sheet, before adding any artificial clear margins."""
+    alpha = np.asarray(sheet.getchannel("A"))
+    cell = sheet.width // 3
+    for position in (cell, 2 * cell):
+        if (alpha[:, position-1:position+1].max() >= 16 or
+                alpha[position-1:position+1, :].max() >= 16):
+            raise ValueError(f"原图在 {position}px 分界处有可见内容，请核对跨格或偏移，尚未切图")
+    for i in range(9):
+        row, col = divmod(i, 3)
+        if alpha[row*cell:(row+1)*cell, col*cell:(col+1)*cell].max() < 16:
+            raise ValueError(f"第 {i+1} 格为空或几乎不可见")
 
 
 def output_stem(base_name: str, index: int, label: str | None) -> str:
@@ -145,6 +91,7 @@ def split_sheet(
     labels: list[str],
     key_color: tuple[int, int, int],
     safe_margin: int,
+    pixel_art: bool = False,
 ) -> None:
     width, height = sheet.size
     if width != height or width % 3:
@@ -155,7 +102,16 @@ def split_sheet(
     if labels and len(labels) != 9:
         raise ValueError("labels 必须恰好提供 9 个表情后缀")
 
+    check_layout(sheet)
     labels = labels or [None] * 9
+    if any(not value.strip() or "/" in value or "\\" in value for value in [base_name, *filter(None, labels)]):
+        raise ValueError("主题和标签应为文件名，不可含路径分隔符")
+    if transparent_crops.resolve() == keyed_crops.resolve():
+        raise ValueError("透明单格与键控副本需要分目录")
+    names = [output_stem(base_name, i, label) + ".png" for i, label in enumerate(labels, 1)]
+    paths = [transparent_sheet, *(root / name for root in (transparent_crops, keyed_crops) for name in names)]
+    if len({path.resolve() for path in paths}) != len(paths) or any(path.exists() or path.is_symlink() for path in paths):
+        raise ValueError("输出路径重复或文件已存在，请使用新目录")
     transparent_sheet.parent.mkdir(parents=True, exist_ok=True)
     transparent_crops.mkdir(parents=True, exist_ok=True)
     keyed_crops.mkdir(parents=True, exist_ok=True)
@@ -165,7 +121,8 @@ def split_sheet(
     for index, label in enumerate(labels, 1):
         row, col = divmod(index - 1, 3)
         crop = sheet.crop((col * cell, row * cell, (col + 1) * cell, (row + 1) * cell))
-        crop = crop.resize((usable, usable), Image.Resampling.LANCZOS)
+        resample = Image.Resampling.NEAREST if pixel_art else Image.Resampling.LANCZOS
+        crop = crop.resize((usable, usable), resample)
         packed.alpha_composite(crop, (col * cell + safe_margin, row * cell + safe_margin))
 
         safe_crop = Image.new("RGBA", (cell, cell), (0, 0, 0, 0))
@@ -195,21 +152,26 @@ def main() -> None:
     parser.add_argument("--safe-margin", type=int, default=24)
     parser.add_argument(
         "--input-background",
-        choices=("auto", "green", "checkerboard", "none"),
+        choices=("auto", "green", "magenta", "checkerboard", "none"),
         default="auto",
-        help="输入母图背景；默认自动识别边缘绿幕或棋盘格",
+        help="输入母图背景；默认仅识别真实透明、绿幕或洋红幕，烘焙棋盘格需显式指定",
     )
     parser.add_argument(
         "--remove-enclosed-green",
         action="store_true",
         help="绿幕模式下同时移除封闭的绿幕像素；仅在提示词禁止主体使用绿色时启用",
     )
+    parser.add_argument("--normalize-grid", action="store_true",
+                        help="Pad a verified square master by at most two transparent pixels")
+    parser.add_argument("--pixel-art", action="store_true")
     args = parser.parse_args()
 
-    with Image.open(args.sheet) as source:
-        sheet = recover_background(
-            source, args.input_background, args.remove_enclosed_green
-        )
+    sheet = recover_background(load_static(args.sheet), args.input_background, args.remove_enclosed_green)
+    if args.normalize_grid and sheet.width == sheet.height and sheet.width % 3:
+        pad = (-sheet.width) % 3
+        normalized = Image.new("RGBA", (sheet.width + pad, sheet.height + pad))
+        normalized.alpha_composite(sheet, (pad // 2, pad // 2))
+        sheet = normalized
     split_sheet(
         sheet,
         args.transparent_sheet,
@@ -219,6 +181,7 @@ def main() -> None:
         args.labels,
         parse_color(args.key_color),
         args.safe_margin,
+        args.pixel_art,
     )
 
 

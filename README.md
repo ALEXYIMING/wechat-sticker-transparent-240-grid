@@ -11,18 +11,18 @@
 ### 什么时候使用？
 
 - 用户明确要求“九宫格”“3×3 母图后拆分”。
-- 用户提供食物参考图并需要 9 张透明微信表情。
-- 用户提供已有 MP4，并明确要求按微信规格转换透明 GIF。
+- 用户明确要求一张母图拆成 9 个独立反应。
+- 已有 3×3 MP4 需要拆为九条透明 GIF。
 
 不适用于只做普通单张生图，也不把已有 MP4 自动上传或重新生成视频。
 
 ### 核心规则
 
 - 生图前展示 9 个反应和完整英文提示词；收到明确确认前不调用生图。
-- 静态母图默认使用 RGB 纯绿幕 `#00FF00`，除非用户明确指定其他背景；绿幕是中间母图底色，透明 PNG 仍由后处理输出。
-- 图片母图必须是正方形、可被 3 整除；默认每格保留 24px 透明安全边距。
+- 静态母图默认使用 RGB 纯绿幕 `#00FF00`，除非用户指定其他背景或前景与绿色冲突；绿幕是中间母图底色，透明 PNG 仍由后处理输出。
+- 确认方形母图均等分格后，可用 `--normalize-grid` 统一补齐至可被 3 整除；默认每格保留 24px 透明安全边距。
 - 不把查看器棋盘格或绿幕误认为真实透明；默认只从画布边缘连通区域移除绿幕。默认绿幕提示词禁止主体使用绿色，因此可用 `--remove-enclosed-green` 清理人物缝隙中的封闭绿幕；如果主体本身需要绿色，停下来改背景或关闭该选项。
-- 默认使用 `#ff00ff` 洋红键控底，避免误删绿色食材。
+- 真实透明直接保留，绿色前景优先原生透明或洋红幕。成品从透明单格直接导出，洋红副本只归档。
 - 已有 MP4 路线输出 240×240、无限循环、全帧透明、严格小于 500000 字节的 GIF，并保留原始 MP4。
 - 如果 MP4 本身是 3×3 动画母片，必须逐帧拆成 9 条动画，不能只裁第一帧或把整张九宫格缩成一个 GIF。
 - AI 生视频是独立的付费阶段；静态交付后必须等待新确认，AI 视频下载后还要等待 GIF 转换确认。用户明确要求处理已有 MP4 时，不进入 AI 生视频闸门。
@@ -76,20 +76,6 @@ It also accepts existing MP4 animation sources. In that route, the MP4 is an inp
 
 Use it when the user explicitly asks for a 3×3 grid master sheet, nine split WeChat stickers, or conversion of supplied MP4 files into transparent WeChat GIFs. Do not use it for ordinary single-image generation, and do not upload or regenerate a supplied MP4.
 
-### Workflow contract
+### Workflow
 
-1. Before image generation, show the nine reactions and the complete English prompt. Wait for an explicit confirmation. The prompt must require a flat RGB chroma-green screen (`#00FF00`) unless the user explicitly requests another background.
-2. Require a square master divisible by three. Use `scripts/extract_grid_sheet.py --input-background green --remove-enclosed-green` for the default green-screen master, or `checkerboard` for a baked checkerboard / `auto` when the source format is unknown. The enclosed-green option is only safe when the prompt forbids green foreground elements.
-3. Split all nine cells with a default 24px transparent safety margin. Preserve white cream, eyes, highlights, and natural green ingredients.
-4. Use magenta `#ff00ff` keyed sources when keyed extraction is needed; never use broad white/green deletion. If a green foreground object is connected to the green screen, stop and report it.
-5. Validate exactly nine keyed sources, nine 240×240 RGBA PNGs, nine 500×500 RGBA PNGs, transparent corners, non-empty subjects, zero visible key residue, and transparent grid boundary strips.
-6. For supplied MP4, preserve the original file and encode 240×240, looping, fully transparent GIFs under 500000 bytes. A 3×3 animated sheet must be split on every frame into nine animations before GIF encoding.
-7. AI video generation remains a separate paid workflow with a fresh confirmation before generation and another confirmation before GIF conversion.
-
-See [SKILL.en.md](SKILL.en.md) for the detailed English workflow and [references/animation-video-workflow.md](references/animation-video-workflow.md) for the media-route procedures.
-
-## 新增GIF工作流 / Added GIF workflow
-
-支持固定文字层、直接GIF能力核验、连续姿势图集合成、像素采样、制作清单及最终GIF逐帧深浅色预览与版本绑定验收。默认九宫格仍然无字；新增功能不意味着自动生成动画或追加付费任务。详见 [分层GIF工作流](references/layered-gif-workflow.md)。
-
-Adds fixed caption layers, current direct-GIF capability checks, real pose-atlas composition, pixel sampling, production manifests and final decoded-frame light/dark review bound to the GIF revision. The nine-grid default remains text-free. Animation generation and paid retries require the appropriate user scope. See the [English workflow](SKILL.en.md#layered-captions-direct-gif-and-revision-bound-review).
+Use [SKILL.md](SKILL.md) for Chinese instructions, [SKILL.en.md](SKILL.en.md) for the equivalent English workflow and [grid-prompt.md](references/grid-prompt.md) for the bilingual reaction table. Show all nine reactions and the complete English prompt before generating one sheet with explicit approval. Inspect cell boundaries and use transparent crops directly. Supplied grid videos use local conversion. Paid video generation and subsequent GIF conversion each require a separate confirmation. See [layered captions and GIF review](references/layered-gif-workflow.md).

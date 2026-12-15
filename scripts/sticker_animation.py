@@ -6,10 +6,10 @@ Pillow + numpy only. Never calls a model or changes source files.
 from __future__ import annotations
 import argparse
 import hashlib
-import html
 import io
 import json
 import math
+import re
 from pathlib import Path
 from statistics import median
 import numpy as np
@@ -26,13 +26,23 @@ def write_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
 
+def visible_digest(frame):
+    return hashlib.sha256(frame.convert("RGBa").tobytes()).digest()
+
+
 def read_frames(path, grid=None, frame_ms=250, normalize_grid=False):
     path = Path(path)
     if path.is_dir():
-        sources = sorted(path.glob('*.png'))
+        if grid:
+            raise ValueError("Use a single atlas with --grid")
+        sources = sorted(path.glob('*.png'), key=lambda p: [
+            (0, int(t)) if t.isdecimal() else (1, t.casefold()) for t in re.split(r"(\d+)", p.name)
+        ])
         frames = []
         for source in sources:
             with Image.open(source) as im:
+                if getattr(im, "n_frames", 1) != 1:
+                    raise ValueError(f"Expected a static PNG frame: {source}")
                 frames.append(im.convert('RGBA').copy())
         durations = [frame_ms] * len(frames)
     else:
@@ -85,6 +95,8 @@ def caption_layer(size, text, font_path, style='classic'):
     layer = Image.new('RGBA', (size, size))
     if not text:
         return layer, 0
+    if any(c in text for c in "\r\n\t"):
+        raise ValueError("Caption must be a single line")
     if not font_path:
         raise ValueError('A local CJK font is required for captions')
     colors = {'classic': ('#171717', '#FFF9EF'), 'cute': ('#9A3557', '#FFF9EF'),
@@ -128,9 +140,50 @@ def encode(frames, durations, colors):
     return out.getvalue()
 
 
+def caption_still(args):
+    """Create a reusable text layer and captioned master on the same canvas."""
+    from sticker_matte import load_static, remove_key
+    from tempfile import TemporaryDirectory
+
+    source = remove_key(load_static(args.input))
+    if args.out_dir.exists() or args.size < 64 or not args.caption.strip():
+        raise ValueError("Use a new directory, a nonempty caption and a size of at least 64")
+    layer, reserved = caption_layer(args.size, args.caption, args.font, args.caption_style)
+    room = args.size - reserved
+    if room <= 0:
+        raise ValueError("Caption leaves no room for the artwork")
+    if args.layout == "overlay":
+        room = args.size
+    scale = min(args.size / source.width, room / source.height)
+    dims = (max(1, round(source.width*scale)), max(1, round(source.height*scale)))
+    drawing = Image.new("RGBA", layer.size)
+    sampling = Image.Resampling.NEAREST if args.pixel else Image.Resampling.LANCZOS
+    drawing.alpha_composite(source.resize(dims, sampling),
+                            ((args.size-dims[0])//2, (room-dims[1])//2))
+    overlap = (np.asarray(drawing.getchannel("A")) > 64) & (np.asarray(layer.getchannel("A")) > 64)
+    if overlap.any():
+        raise ValueError("Caption overlaps visible artwork. Use --layout reserve or adjust the source")
+    args.out_dir.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=args.out_dir.parent) as tmp:
+        target = Path(tmp) / "layers"
+        target.mkdir()
+        drawing.save(target / "art.png")
+        layer.save(target / "caption.png")
+        Image.alpha_composite(drawing, layer).save(target / "composite.png")
+        write_json(target / "layers.json", dict(caption=args.caption, font=str(args.font),
+                   style=args.caption_style, layout=args.layout, size=args.size, pixel=args.pixel,
+                   source_sha256=sha(args.input), visual_review="pending"))
+        target.rename(args.out_dir)
+    print(args.out_dir / "composite.png")
+
+
 def compose(args):
     if args.input.resolve() == args.output.resolve() or args.output.exists():
         raise ValueError('Output must be a new file, separate from the source')
+    if args.output.is_symlink() or args.output.with_suffix(".json").is_symlink():
+        raise ValueError("Use new regular files for output")
+    if args.output.suffix.lower() != ".gif" or args.output.with_suffix(".json").exists():
+        raise ValueError("Use a new .gif filename and a free metadata path")
     frames, durations = read_frames(args.input, args.grid, args.frame_ms, getattr(args, "normalize_grid", False))
     if args.key_color:
         frames = [remove_edge_key(frame, args.key_color) for frame in frames]
@@ -143,8 +196,11 @@ def compose(args):
     resampling = Image.Resampling.NEAREST if args.pixel else Image.Resampling.LANCZOS
     rendered = []
     for frame in frames:
-        if not frame.getchannel('A').getbbox():
+        alpha = frame.getchannel("A")
+        if not alpha.getbbox():
             raise ValueError('Empty source frame')
+        if alpha.getextrema()[0] != 0:
+            raise ValueError("Opaque source frame. Supply true alpha or an explicit --key-color")
         output = Image.new('RGBA', (args.size, args.size))
         output.alpha_composite(frame.resize(target, resampling),
                                ((args.size-target[0])//2, margin+(available[1]-target[1])//2))
@@ -159,10 +215,11 @@ def compose(args):
     with Image.open(io.BytesIO(data)) as decoded:
         actual = [f.convert('RGBA').copy() for f in ImageSequence.Iterator(decoded)]
         actual_ms = sum(int(f.info.get('duration', 0)) for f in ImageSequence.Iterator(decoded))
-    if actual_ms != sum(durations) or len({f.tobytes() for f in actual}) < 2:
+    if actual_ms != sum(durations) or len({visible_digest(f) for f in actual}) < 2 or any(not f.getchannel("A").getbbox() for f in actual):
         raise ValueError('Encoded timing or visible motion failed verification')
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_bytes(data)
+    with args.output.open("xb") as stream:
+        stream.write(data)
     metadata = {'source': str(args.input), 'source_sha256': sha(args.input) if args.input.is_file() else None,
                 'output_sha256': sha(args.output), 'source_frames': len(frames),
                 'decoded_frames': len(actual), 'duration_ms': actual_ms, 'size': [args.size]*2,
@@ -178,6 +235,15 @@ def compose(args):
 
 def review(args):
     output = args.out_dir
+    if not args.gif.is_file():
+        raise ValueError("Review requires an actual GIF file")
+    with Image.open(args.gif) as original:
+        if original.format != "GIF":
+            raise ValueError("Expected GIF format")
+        if any("duration" not in frame.info for frame in ImageSequence.Iterator(original)):
+            raise ValueError("Missing frame duration")
+    if (output / "animation.gif").resolve() == args.gif.resolve():
+        raise ValueError("Review in a separate folder")
     output.mkdir(parents=True, exist_ok=True)
     frames, delays = read_frames(args.gif)
     with Image.open(args.gif) as gif:
@@ -188,7 +254,7 @@ def review(args):
     if args.gif.stat().st_size >= args.max_bytes: errors.append('too_large')
     if args.duration_ms is not None and abs(sum(delays)-args.duration_ms) > 20:
         errors.append('wrong_duration')
-    distinct = len({f.tobytes() for f in frames})
+    distinct = len({visible_digest(f) for f in frames})
     if distinct < 2: errors.append('no_motion')
     light_frames, dark_frames, per_frame = [], [], []
     for index, (frame, ms) in enumerate(zip(frames, delays)):
@@ -244,6 +310,7 @@ def review(args):
 const delays=DELAYS;let i=0,playing=true,timer;function draw(){document.getElementById('frame').src='frame-'+String(i).padStart(3,'0')+'.png';document.getElementById('label').textContent=i+' / '+(delays.length-1)+'; '+delays[i]+' ms';}function schedule(){clearTimeout(timer);if(playing)timer=setTimeout(()=>{i=(i+1)%delays.length;draw();schedule()},delays[i])}function step(d){playing=false;i=(i+d+delays.length)%delays.length;draw();schedule()}document.getElementById('play').onclick=()=>{playing=!playing;schedule()};document.getElementById('prev').onclick=()=>step(-1);document.getElementById('next').onclick=()=>step(1);draw();schedule();</script>'''
     (output/'index.html').write_text(player.replace('DELAYS', json.dumps(delays)), encoding='utf-8')
     print(json.dumps({k: v for k, v in report.items() if k not in ('frames', 'transition_scores')}, ensure_ascii=False))
+    return not errors
 
 
 def check(args):
@@ -256,7 +323,7 @@ def check(args):
     expected = list(range(len(report['frames'])))
     if sorted(row['index'] for row in rows) != expected:
         raise ValueError('Review must cover every frame exactly once')
-    if not review_data.get('reviewer') or any(row['decision'] != 'pass' for row in rows):
+    if not str(review_data.get('reviewer') or "").strip() or any(row['decision'] != 'pass' for row in rows):
         raise ValueError('Per-frame visual review is incomplete')
     if any(review_data.get(key) != 'pass' for key in ('light_dark', 'playback', 'loop_seam')):
         raise ValueError('Light/dark, playback and loop-seam checks must be completed')
@@ -265,8 +332,9 @@ def check(args):
 
 
 def plan(args):
-    if args.output.exists(): raise ValueError('Plan already exists; preserve its progress')
-    items = [{'id': f'{i:02d}', 'name': name, 'caption': name, 'source': None,
+    if args.output.exists() or args.output.is_symlink():
+        raise ValueError("Plan already exists, preserve its progress")
+    items = [{'id': f'{i:02d}', 'name': name, 'caption': '' if args.no_captions else name, 'source': None,
               'static_240': None, 'static_500': None, 'animation_source': None, 'gif': None,
               'batch': (i-1)//args.batch_size+1, 'mode': None,
               'generation_attempts': [], 'technical_status': 'pending',
@@ -281,6 +349,16 @@ def plan(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
+    p = sub.add_parser("caption", help="Layer a fixed caption on a static master")
+    p.add_argument("input", type=Path)
+    p.add_argument("--out-dir", type=Path, required=True)
+    p.add_argument("--font", type=Path, required=True)
+    p.add_argument("--caption", required=True)
+    p.add_argument("--size", type=int, default=500)
+    p.add_argument("--pixel", action="store_true")
+    p.add_argument("--caption-style", choices=["classic", "cute", "heritage", "brush"], default="classic")
+    p.add_argument("--layout", choices=["reserve", "overlay"], default="reserve")
+    p.set_defaults(func=caption_still)
     p = sub.add_parser('compose', help='GIF/PNG frames/atlas to fixed-size GIF with optional caption')
     p.add_argument('input', type=Path); p.add_argument('output', type=Path)
     p.add_argument('--grid', nargs=2, type=int); p.add_argument('--frame-ms', type=int, default=250)
@@ -298,11 +376,13 @@ def main():
     p.add_argument('gif', type=Path); p.add_argument('--review-dir', type=Path, required=True); p.set_defaults(func=check)
     p = sub.add_parser('plan', help='Create a non-overwriting production and character manifest')
     p.add_argument('--character', required=True); p.add_argument('--reference', required=True)
+    p.add_argument('--no-captions', action='store_true')
     p.add_argument('--names', nargs='+', required=True); p.add_argument('--batch-size', type=int, default=4)
     p.add_argument('--output', type=Path, required=True); p.set_defaults(func=plan)
     args = parser.parse_args()
     if getattr(args, 'batch_size', 1) < 1: parser.error('batch-size must be positive')
-    args.func(args)
+    if args.func(args) is False:
+        parser.exit(1, "Technical checks failed, see audit.json\n")
 
 
 if __name__ == '__main__':
