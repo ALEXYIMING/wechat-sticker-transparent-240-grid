@@ -1,12 +1,44 @@
 # 微信表情透明 240 九宫格版 / WeChat Sticker Transparent 240 Grid
 
+把一张 3×3 母图拆成 9 张透明微信表情，或把一条九宫格视频拆成 9 个透明 GIF。仅处理已有素材时，脚本在本地运行。
+
+## 一键安装
+
+**发给 Agent 安装**。把下面整段复制到支持文件操作的 Agent 对话框里。
+
+```text
+请从 https://github.com/ALEXYIMING/wechat-sticker-transparent-240-grid 安装微信表情技能。
+仓库根目录就是技能目录。请以 wechat-sticker-transparent-240-grid 为技能名，安装到当前 Agent 的用户级技能目录。
+同名版本先核对，保留本地修改。检查 SKILL.md、脚本和依赖，告诉我安装路径和用法。只做安装检查，不生成图片或视频。
+```
+
+**终端安装**需要 Git 和带 npx 的 Node.js。按工具选一条即可，命令会安装到用户目录并自动确认。已有同名技能请先备份本地修改。
+
+**Codex**
+
+```sh
+npx -y skills add ALEXYIMING/wechat-sticker-transparent-240-grid -g -a codex -y
+```
+
+**Claude Code**
+
+```sh
+npx -y skills add ALEXYIMING/wechat-sticker-transparent-240-grid -g -a claude-code -y
+```
+
+成功时会列出 1 个技能。新开对话，发送「用 `$wechat-sticker-transparent-240-grid` 列出九个不同的聊天反应，先不出图。」即可试用。若未识别，重启 Agent 后再试。也可以用 [Codex 内置安装器或手动安装](https://github.com/ALEXYIMING/wechat-sticker-skills/blob/main/INSTALL.md)。
+
+## 运行脚本前
+
+拆图和验收需要 Python 3、Pillow、NumPy 和 OpenCV。请在准备用来运行脚本的虚拟环境中安装缺少的依赖。已有可用的 `cv2` 时，无需再装另一种 OpenCV 包。
+
+```sh
+python3 -m pip install "Pillow>=9.1" numpy opencv-python-headless
+```
+
+在安装后的技能目录执行 `python3 scripts/extract_grid_sheet.py --help` 可以检查拆图入口。具体制作步骤见 [SKILL.md](SKILL.md)。
+
 ## 中文说明
-
-### 这是做什么的？
-
-这是一个用于制作微信表情九宫格物料的 Codex skill：从一张参考图默认生成一张带纯绿幕 `#00FF00` 的无文字 3×3 九宫格母图，默认移除边缘连通绿幕，并可在提示词禁止主体使用绿色时清理封闭绿幕后恢复真实透明，按安全边距拆成 9 个独立表情，并输出 240×240 与 500×500 RGBA PNG、浅色/深色预览、动画提示词和验收结果。
-
-它还支持第二种输入：用户直接提供已有 MP4 时，将 MP4 作为动画源逐帧裁切、去除边缘连通背景、缩放并压缩为微信透明 GIF。这个路线不会重新生成视频，也不会调用付费视频 API。
 
 ### 什么时候使用？
 
@@ -65,6 +97,10 @@ scripts/validate_grid_pack.py
 ```
 
 ## English documentation
+
+### Quick install
+
+Use the **Codex** or **Claude Code** command above for a first-time user installation. It requires Git and Node.js with npx. Choose one command, back up any edits to existing skills first, and start a fresh chat after installation. See the [installation guide](https://github.com/ALEXYIMING/wechat-sticker-skills/blob/main/INSTALL.md) for project scope, dependency checks and manual setup.
 
 ### What is this?
 
