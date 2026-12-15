@@ -96,3 +96,22 @@ def fit_canvas(image, size, pixel_art=False):
     canvas = Image.new("RGBA", (size, size))
     canvas.alpha_composite(resized, ((size - target[0]) // 2, (size - target[1]) // 2))
     return check_alpha(canvas)
+
+
+def contrast_warnings(image):
+    """Flag near-invisible subjects on the two actual preview backgrounds."""
+    alpha = image.getchannel("A")
+    substantial = alpha.point(lambda a: 255 if a >= 32 else 0)
+    count = substantial.histogram()[255]
+    if not count:
+        return ["主体透明度过高，请检查原图"]
+    warnings = []
+    for label, background in (("浅色底", "#f5f5f5"), ("深色底", "#191919")):
+        base = Image.new("RGB", image.size, background)
+        composite = Image.composite(image.convert("RGB"), base, alpha)
+        red, green, blue = ImageChops.difference(composite, base).split()
+        delta = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+        similar = sum(delta.histogram(mask=substantial)[:33])
+        if similar >= .8 * count:
+            warnings.append(f"{label}上 {similar/count:.0%} 的主体像素接近底色，请核对轮廓")
+    return warnings

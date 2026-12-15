@@ -40,13 +40,15 @@ python3 scripts/prepare_transparent_gifs.py 母片.mp4 --duration 4 --out-dir �
   --grid-labels 哭泣 困惑 震惊 得意 搞怪 侧目 怀疑 偷看 躺平
 ```
 
-单个独立 MP4 的转换命令：
+复查每个 GIF 的 `转换汇总.json` 记录。`possible_key_residue` 列出最终动画中疑似残留绿幕或品红幕的帧号（从 0 开始）和像素数。对照该帧与源片，绿色配饰也可能触发提示。确认该格所有姿势都没有同色前景后，可在新目录重跑，追加 `--remove-enclosed-for 02-困惑`。使用脚本生成的完整编号和标签，其他格子保持边缘连通模式。多个编号可重复该参数。不要在同一格叠加其他封闭区域清理。白底和灰底不适用。
+
+单个独立 MP4 可用 `--padding 6` 保留 6 像素透明边距，参数不用于九宫格母片。单个视频用原文件主名指定清理范围，不带扩展名。
 
 ```bash
 python3 scripts/prepare_transparent_gifs.py \
-  <已有表情1.mp4> <已有表情2.mp4> \
-  --out-dir <GIF成品目录> \
-  --frames-dir <新透明帧目录> \
+  视频/01-收到.mp4 视频/02-等等.mp4 \
+  --out-dir 动图-01 \
+  --frames-dir 透明帧-01 \
   --duration 4
 ```
 
@@ -108,8 +110,8 @@ python3 scripts/prepare_transparent_gifs.py \
 ```bash
 python3 scripts/prepare_transparent_gifs.py \
   <视频1.mp4> <视频2.mp4> \
-  --out-dir <GIF成品目录> \
-  --frames-dir <新透明帧目录> \
+  --out-dir 动图-01 \
+  --frames-dir 透明帧-01 \
   --duration 4
 ```
 

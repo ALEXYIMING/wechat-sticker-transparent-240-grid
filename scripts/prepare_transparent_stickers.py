@@ -12,7 +12,7 @@ import unicodedata
 
 from PIL import Image, ImageChops
 
-from sticker_matte import check_alpha, fit_canvas, load_static, remove_key
+from sticker_matte import check_alpha, contrast_warnings, fit_canvas, load_static, remove_key
 
 
 def verify(path, size):
@@ -35,7 +35,7 @@ def record(image, path, source, size, seen):
     alpha = image.getchannel("A")
     box = alpha.getbbox()
     digest = hashlib.sha256(image.tobytes()).hexdigest()
-    warnings = []
+    warnings = contrast_warnings(image)
     if digest in seen:
         warnings.append(f"与 {seen[digest]} 的像素一致")
     seen[digest] = path.name
@@ -53,7 +53,11 @@ def main():
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--sizes", nargs="+", type=int, default=[240])
     parser.add_argument("--edge-contract", type=int, choices=range(5), default=0)
-    parser.add_argument("--remove-enclosed-key", action="store_true")
+    cleanup = parser.add_mutually_exclusive_group()
+    cleanup.add_argument("--remove-enclosed-key", action="store_true",
+                         help="Remove enclosed key color in every keyed input")
+    cleanup.add_argument("--remove-enclosed-for", action="append", metavar="STEM", default=[],
+                         help="Remove enclosed key color only for this input stem. Repeat as needed")
     parser.add_argument("--pixel-art", action="store_true")
     parser.add_argument("--pack", action="store_true",
                         help="New folder with transparent-N/, native previews and audit.json")
@@ -65,6 +69,10 @@ def main():
     if args.pack and target.exists():
         parser.error("use a new pack directory")
     stems = [source.stem for source in args.inputs]
+    selected = set(args.remove_enclosed_for)
+    unknown = selected.difference(stems)
+    if unknown:
+        parser.error(f"unknown source stem(s): {', '.join(sorted(unknown))}")
     if not args.pack:
         stems = [stem[:-4] if stem.endswith(("-240", "-500")) else stem for stem in stems]
     if len({unicodedata.normalize("NFC", stem).casefold() for stem in stems}) != len(stems):
@@ -84,8 +92,8 @@ def main():
         for i, (source, stem) in enumerate(zip(args.inputs, stems)):
             try:
                 original = load_static(source)
-                transparent = remove_key(original, enclosed=args.remove_enclosed_key,
-                                         contract=args.edge_contract)
+                enclosed = args.remove_enclosed_key or source.stem in selected
+                transparent = remove_key(original, enclosed=enclosed, contract=args.edge_contract)
             except (ValueError, OSError) as exc:
                 parser.error(f"{source}: {exc}")
             for size in sizes:
@@ -101,6 +109,7 @@ def main():
                 row.update(bytes=path.stat().st_size, source_size=original.size,
                            alpha_source="native" if original.getchannel("A").getextrema()[0] < 255 else "key")
                 if row["alpha_source"] == "key":
+                    row["enclosed_key_removal"] = enclosed
                     key = original.getpixel((0, 0))[:3]
                     diff = ImageChops.difference(decoded.convert("RGB"), Image.new("RGB", decoded.size, key))
                     r, green, blue = diff.split()

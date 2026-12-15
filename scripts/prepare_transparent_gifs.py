@@ -16,6 +16,8 @@ import subprocess
 import numpy as np
 from PIL import Image, ImageFilter
 
+from sticker_matte import edge_connected
+
 
 PROFILES = (
     (10, 96, 45),
@@ -35,8 +37,12 @@ def run(command: list[str]) -> None:
     subprocess.run(command, check=True)
 
 
-def edge_background(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
-    height, width, _ = rgb.shape
+def green_or_magenta(key):
+    red, green, blue = key
+    return green - max(red, blue) >= 100 or min(red, blue) - green >= 100
+
+
+def edge_background(rgb: np.ndarray, *, remove_chroma=False):
     border = np.concatenate(
         (
             rgb[:4].reshape(-1, 3),
@@ -54,37 +60,14 @@ def edge_background(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
         68.0,
         max(36.0, float(np.percentile(border_distance, 99)) + 24.0),
     )
-    candidate = distance <= threshold
-    background = np.zeros((height, width), dtype=bool)
-    queue: deque[tuple[int, int]] = deque()
-
-    for x in range(width):
-        for y in (0, height - 1):
-            if candidate[y, x] and not background[y, x]:
-                background[y, x] = True
-                queue.append((y, x))
-    for y in range(height):
-        for x in (0, width - 1):
-            if candidate[y, x] and not background[y, x]:
-                background[y, x] = True
-                queue.append((y, x))
-
-    while queue:
-        y, x = queue.popleft()
-        for next_y, next_x in (
-            (y - 1, x),
-            (y + 1, x),
-            (y, x - 1),
-            (y, x + 1),
-        ):
-            if (
-                0 <= next_y < height
-                and 0 <= next_x < width
-                and candidate[next_y, next_x]
-                and not background[next_y, next_x]
-            ):
-                background[next_y, next_x] = True
-                queue.append((next_y, next_x))
+    if remove_chroma:
+        # Opt in per file only. Do not infer white, black or a scene as chroma.
+        if not green_or_magenta(key) or np.mean(border_distance <= 50) < .85:
+            raise ValueError("enclosed key removal requires a consistent green or magenta screen")
+        background = distance <= threshold
+    else:
+        candidate = Image.fromarray(np.where(distance <= threshold, 255, 0).astype(np.uint8))
+        background = np.asarray(edge_connected(candidate)) > 0
 
     adjacent = np.zeros_like(background)
     adjacent[1:] |= background[:-1]
@@ -92,7 +75,7 @@ def edge_background(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
     adjacent[:, 1:] |= background[:, :-1]
     adjacent[:, :-1] |= background[:, 1:]
     background |= adjacent & (distance <= threshold + 12.0)
-    return background, distance, threshold
+    return background, distance, threshold, key
 
 
 def reference_protection(reference: Path, size: int) -> np.ndarray:
@@ -105,7 +88,6 @@ def reference_protection(reference: Path, size: int) -> np.ndarray:
     rgb = array[:, :, :3].astype(np.float32)
     white_distance = np.sqrt(np.sum((rgb - 255.0) ** 2, axis=2))
     y, x = np.ogrid[:size, :size]
-    center_x = size / 2
     protection = (alpha > 8) & (
         (white_distance > 90.0)
         | (y < size * 0.25)
@@ -118,7 +100,6 @@ def reference_protection(reference: Path, size: int) -> np.ndarray:
     )
     expanded = Image.fromarray(
         np.where(protection, 255, 0).astype(np.uint8),
-        "L",
     ).filter(ImageFilter.MaxFilter(3))
     return np.asarray(expanded) > 0
 
@@ -180,7 +161,6 @@ def dynamic_foreground_protection(
     size = radius * 2 + 1
     expanded = Image.fromarray(
         np.where(protection, 255, 0).astype(np.uint8),
-        "L",
     ).filter(ImageFilter.MaxFilter(size))
     return np.asarray(expanded) > 0
 
@@ -245,7 +225,6 @@ def remove_enclosed_dark_blocks(
                     if (
                         0 <= next_y < height
                         and 0 <= next_x < width
-                        and next_y < top_limit
                         and candidate[next_y, next_x]
                         and not visited[next_y, next_x]
                     ):
@@ -269,9 +248,11 @@ def remove_enclosed_dark_blocks(
     # neighboring white outline or any other non-dark foreground detail.
     expanded = Image.fromarray(
         np.where(target, 255, 0).astype(np.uint8),
-        "L",
     ).filter(ImageFilter.MaxFilter(3))
-    return (np.asarray(expanded) > 0) & (distance <= seed_threshold + 80.0)
+    result = (np.asarray(expanded) > 0) & (distance <= seed_threshold + 80.0)
+    result[top_limit:, :] = False
+    result[:, right_limit:] = False
+    return result
 
 
 def decode_opencv(video, raw_dir, fps, size, duration, grid_cell):
@@ -329,7 +310,9 @@ def extract_frames(
     remove_dark_blocks: bool,
     backend="ffmpeg",
     grid_cell=None,
-) -> int:
+    remove_chroma=False,
+    padding=0,
+):
     if grid_cell is not None:
         import cv2
         capture = cv2.VideoCapture(str(video))
@@ -368,6 +351,7 @@ def extract_frames(
         else None
     )
     raw_frames = sorted(raw_dir.glob("原始帧-*.png"))
+    keys = []
     for index, source in enumerate(raw_frames, 1):
         with Image.open(source) as decoded:
             original = decoded.convert("RGB")
@@ -378,7 +362,8 @@ def extract_frames(
             canvas.paste(original, ((size - original.width) // 2, (size - original.height) // 2))
             original = canvas
         rgb = np.asarray(original)
-        background, distance, background_threshold = edge_background(rgb)
+        background, distance, background_threshold, key = edge_background(rgb, remove_chroma=remove_chroma)
+        keys.append(key)
         if edge_clean_threshold > 0:
             background = clean_dark_edge_halo(
                 background,
@@ -386,7 +371,8 @@ def extract_frames(
                 edge_clean_threshold,
                 edge_clean_passes,
             )
-        if remove_dark_blocks:
+        # Distance to a white key must never be interpreted as darkness.
+        if remove_dark_blocks and key.max() <= 80:
             background |= remove_enclosed_dark_blocks(
                 distance,
                 background_threshold,
@@ -395,15 +381,6 @@ def extract_frames(
             current_protection = dynamic_foreground_protection(distance)
             current_protection |= protection
             background |= (distance <= 115.0) & ~current_protection
-        border = np.concatenate(
-            (
-                rgb[:4].reshape(-1, 3),
-                rgb[-4:].reshape(-1, 3),
-                rgb[:, :4].reshape(-1, 3),
-                rgb[:, -4:].reshape(-1, 3),
-            )
-        )
-        key = np.median(border, axis=0).astype(np.float32)
         alpha = feather_alpha(background, edge_contract, edge_feather)
         if unmatte:
             rgb = unmatte_against_key(rgb, alpha, key)
@@ -412,8 +389,8 @@ def extract_frames(
             rgb[alpha == 0] = 255
         rgba = np.dstack((rgb, alpha))
         frame = Image.fromarray(rgba)
-        if grid_cell is not None:
-            pad = round(24 * size / cell_width)
+        if grid_cell is not None or padding:
+            pad = round(24 * size / cell_width) if grid_cell is not None else padding
             if not 0 < 2 * pad < size:
                 raise ValueError("grid too small for 24px cell margin")
             padded = Image.new("RGBA", (size, size))
@@ -424,7 +401,7 @@ def extract_frames(
             optimize=True,
         )
     shutil.rmtree(raw_dir)
-    return len(raw_frames)
+    return len(raw_frames), np.median(keys, axis=0) if keys else None
 
 
 def encode(
@@ -474,8 +451,14 @@ def encode(
     temporary.unlink()
 
 
-def inspect_gif(path: Path) -> dict:
-    image = Image.open(path)
+def inspect_gif(path: Path, key=None) -> dict:
+    with Image.open(path) as image:
+        return inspect_frames(image, path.stat().st_size, key)
+
+
+def inspect_frames(image, byte_count, key):
+    suspected = []
+    check_screen = key is not None and green_or_magenta(key)
     initial = dict(image.info)
     visible = set()
     durations: list[int] = []
@@ -487,6 +470,12 @@ def inspect_gif(path: Path) -> dict:
         durations.append(int(image.info.get("duration", 0)))
         rgba = image.convert("RGBA")
         visible.add(hashlib.sha256(rgba.convert("RGBa").tobytes()).digest())
+        if check_screen:
+            pixels_rgba = np.asarray(rgba)
+            close = np.max(np.abs(pixels_rgba[:, :, :3].astype(np.float32) - key), axis=2) <= 50
+            count = int(np.count_nonzero(close & (pixels_rgba[:, :, 3] > 0)))
+            if count:
+                suspected.append({"index": index, "pixels": count})
         alpha = rgba.getchannel("A")
         if alpha.getextrema()[0] == 0:
             transparent_frames += 1
@@ -508,7 +497,9 @@ def inspect_gif(path: Path) -> dict:
         "transparent_frames": transparent_frames,
         "empty_frames": empty_frames,
         "edge_touch_frames": edge_touch_frames,
-        "bytes": path.stat().st_size,
+        "bytes": byte_count,
+        "screen_rgb": [int(v) for v in key] if check_screen else None,
+        "possible_key_residue": suspected,
     }
 
 
@@ -588,6 +579,9 @@ def parse_args() -> argparse.Namespace:
         default=[],
         help="Video stem whose small enclosed dark blocks in the top reaction area should be removed.",
     )
+    parser.add_argument("--remove-enclosed-for", action="append", default=[], metavar="STEM",
+                        help="Remove enclosed green/magenta for a reviewed video stem. Repeat per stem")
+    parser.add_argument("--padding", type=int, default=0, help="Inset the entire animation by N output pixels")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--backend", choices=["auto", "opencv", "ffmpeg"], default="auto")
     parser.add_argument("--grid-labels", nargs=9, help="Split one reviewed 3x3 video by rows, using nine labels")
@@ -596,8 +590,6 @@ def parse_args() -> argparse.Namespace:
 
 def convert(args, video, label, grid_cell, backend, frame_dest, output):
     reference = find_reference(args.reference_dir, label)
-    if label in args.remove_enclosed and reference is None:
-        raise ValueError(f"{label} needs a matching reference")
     with TemporaryDirectory(dir=frame_dest.parent) as tmp, TemporaryDirectory(dir=output.parent) as draft:
         candidate = Path(draft) / "encoded.gif"
         current_fps = None
@@ -606,11 +598,12 @@ def convert(args, video, label, grid_cell, backend, frame_dest, output):
                 continue
             if fps != current_fps:
                 frame_root = Path(tmp) / f"frames-{fps}"
-                count = extract_frames(
+                count, key = extract_frames(
                     video, frame_root, fps, args.size, reference, label in args.remove_enclosed,
                     args.edge_contract, args.edge_feather, args.duration, args.unmatte,
                     args.edge_clean_threshold, args.edge_clean_passes,
                     label in args.remove_enclosed_dark_blocks, backend, grid_cell,
+                    remove_chroma=label in args.remove_enclosed_for, padding=args.padding,
                 )
                 current_fps = fps
                 if count < 2:
@@ -632,19 +625,22 @@ def convert(args, video, label, grid_cell, backend, frame_dest, output):
                 break
         else:
             raise ValueError(f"{label}: no encoding profile met timing and size constraints")
-        info = inspect_gif(candidate)
+        info = inspect_gif(candidate, key)
         verify(info, args.size, args.max_bytes, args.duration)
         frame_root.rename(frame_dest)
         candidate.replace(output)
     return dict(label=label, output=str(output), backend=backend, fps=current_fps,
                 sha256=hashlib.sha256(output.read_bytes()).hexdigest(), source_frames=count,
+                enclosed_key_removal=label in args.remove_enclosed_for,
                 visual_review="pending", **info)
 
 
 def main() -> None:
     args = parse_args()
-    if args.duration < .2 or args.size <= 0 or args.max_bytes <= 0:
+    if not math.isfinite(args.duration) or args.duration < .2 or args.size <= 0 or args.max_bytes <= 0:
         raise ValueError("invalid duration, size or byte limit")
+    if args.padding < 0 or 2 * args.padding >= args.size or (args.grid_labels and args.padding):
+        raise ValueError("choose a nonnegative inset below half the size, only for single-cell videos")
     backend = args.backend
     if backend == "auto":
         backend = ("ffmpeg" if not args.grid_labels and shutil.which("ffmpeg") and
@@ -658,6 +654,16 @@ def main() -> None:
         jobs = [(args.inputs[0], f"{i+1:02d}-{name}", i) for i, name in enumerate(args.grid_labels)]
     if len({label.casefold() for _, label, _ in jobs}) != len(jobs):
         raise ValueError("duplicate names")
+    selected = set(args.remove_enclosed) | set(args.remove_enclosed_dark_blocks)
+    if selected.intersection(args.remove_enclosed_for):
+        raise ValueError("do not combine key removal and other enclosed cleanup on the same video")
+    selected.update(args.remove_enclosed_for)
+    unknown = selected.difference(label for _, label, _ in jobs)
+    if unknown:
+        raise ValueError(f"unknown cleanup label(s): {', '.join(sorted(unknown))}")
+    for label in args.remove_enclosed:
+        if find_reference(args.reference_dir, label) is None:
+            raise ValueError(f"{label} needs a matching reference")
     frames_dir = args.frames_dir or args.out_dir / "透明帧"
     summary = args.out_dir / "转换汇总.json"
     if summary.exists() and not args.overwrite:
@@ -679,6 +685,8 @@ def main() -> None:
     for job in targets:
         info = convert(args, *job)
         results.append(info)
+        if info["possible_key_residue"]:
+            print(f"{info['label']}: {len(info['possible_key_residue'])} 帧存在近键色，请对照原片核实")
         print(info["output"], info["bytes"], "bytes", info["duration_ms"], "ms")
     summary.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
 

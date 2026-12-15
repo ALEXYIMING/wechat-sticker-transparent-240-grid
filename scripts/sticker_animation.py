@@ -57,7 +57,8 @@ def read_frames(path, grid=None, frame_ms=250, normalize_grid=False):
                     # One whole-sheet transform preserves relative coordinates; never fit each pose.
                     im = im.resize((math.ceil(im.width/cols)*cols, math.ceil(im.height/rows)*rows), Image.Resampling.LANCZOS)
                 w, h = im.width // cols, im.height // rows
-                frames = [im.convert('RGBA').crop((c*w, r*h, (c+1)*w, (r+1)*h))
+                atlas = im.convert("RGBA")
+                frames = [atlas.crop((c*w, r*h, (c+1)*w, (r+1)*h))
                           for r in range(rows) for c in range(cols)]
                 durations = [frame_ms] * len(frames)
             else:
@@ -122,21 +123,34 @@ def caption_layer(size, text, font_path, style='classic'):
 
 
 def encode(frames, durations, colors):
+    """Keep visible RGB at the binary GIF alpha cutoff, including dark outlines."""
+    if not 1 <= colors <= 255:
+        raise ValueError("Use 1 to 255 colors and reserve one entry for transparency")
     w, h = frames[0].size
-    sample = Image.new('RGB', (w*len(frames), h), '#FFF9EF')
+    sample = Image.new("RGB", (w * len(frames), h))
+    masks = []
     for i, frame in enumerate(frames):
-        sample.paste(frame, (i*w, 0), frame.getchannel('A'))
+        transparent = frame.getchannel("A").point(lambda a: 255 if a < 128 else 0)
+        # Exclude hidden RGB noise from the shared palette without blending
+        # partially transparent pixels against a light (or dark) matte.
+        rgb = frame.convert("RGB")
+        rgb.paste((0, 0, 0), mask=transparent)
+        sample.paste(rgb, (i * w, 0))
+        masks.append(transparent)
     palette = sample.quantize(colors=colors, method=Image.Quantize.MEDIANCUT)
+    clear_index = palette.getextrema()[1] + 1
+    entries = palette.getpalette()[:3 * clear_index]
+    # The transparency index must exist even in small local color tables.
+    palette.putpalette(entries + [0, 0, 0])
     indexed = []
-    for frame in frames:
-        rgb = Image.new('RGB', frame.size, '#FFF9EF')
-        rgb.paste(frame, (0, 0), frame.getchannel('A'))
-        p = rgb.quantize(palette=palette, dither=Image.Dither.NONE)
-        p.paste(255, mask=frame.getchannel('A').point(lambda a: 255 if a < 128 else 0))
+    for i, transparent in enumerate(masks):
+        p = palette.crop((i * w, 0, (i + 1) * w, h))
+        p.paste(clear_index, mask=transparent)
         indexed.append(p)
     out = io.BytesIO()
     indexed[0].save(out, format='GIF', save_all=True, append_images=indexed[1:],
-                    duration=durations, loop=0, disposal=2, transparency=255, optimize=False)
+                    duration=durations, loop=0, disposal=2, transparency=clear_index,
+                    background=clear_index, optimize=False)
     return out.getvalue()
 
 
